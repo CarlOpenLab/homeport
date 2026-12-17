@@ -1,6 +1,7 @@
 import { computed, reactive, watch } from "vue";
 import { message } from "antdv-next";
 import { defaultCategories, defaultSpaces, faviconMap, NEUTRAL_COLOR, sampleSites } from "../data/presets.js";
+import { diffConfigs } from "../utils/configDiff.js";
 
 const STORAGE_KEY = "homeport-config-v1";
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -689,25 +690,56 @@ function clearFilters() {
 const syncState = reactive({
   isSyncing: false,
   lastSyncedAt: null,
-  cloudStatus: "idle" // 'idle' | 'synced' | 'error'
+  cloudStatus: "idle", // 'idle' | 'synced' | 'different' | 'error'
+  /** 已拉取但尚未确认是否应用的云端配置（等待用户选择，不会自动覆盖本地） */
+  pendingCloud: null,
+  /** 待确认云端配置的保存时间 */
+  pendingUpdatedAt: null,
+  /** 配置差异确认弹窗是否可见 */
+  updatePromptOpen: false
 });
+
+/** 用于忽略已过期的拉取结果，避免连续拉取时旧响应覆盖新状态 */
+let pullRequestId = 0;
+/** 账号会话代次：登出/重置后递增，使在途请求失效，避免旧账号的云端数据再次弹出 */
+let cloudEpoch = 0;
+
+/** @description 待用户确认的云端配置与当前本地配置的最新差异 */
+const cloudDiff = computed(() => (
+  syncState.pendingCloud ? diffConfigs(config, syncState.pendingCloud) : null
+));
+
+/**
+ * @description 清空待确认的云端更新与弹窗状态。
+ * @returns {void}
+ */
+function clearPendingCloudUpdate() {
+  syncState.pendingCloud = null;
+  syncState.pendingUpdatedAt = null;
+  syncState.updatePromptOpen = false;
+}
 
 /**
  * @description 将当前本地配置推送到云端专属空间。
  * @returns {Promise<boolean>} 是否同步成功
  */
 async function pushToCloud() {
+  const epoch = cloudEpoch;
   syncState.isSyncing = true;
   try {
     const res = await $fetch("/api/user/config", {
       method: "POST",
       body: config
     });
+    if (epoch !== cloudEpoch) return false;
+    // 本地已完整推送到云端，之前待确认的差异自然消除
+    clearPendingCloudUpdate();
     syncState.lastSyncedAt = res.updatedAt || Date.now();
     syncState.cloudStatus = "synced";
     message.success("已成功同步至云端！");
     return true;
   } catch (err) {
+    if (epoch !== cloudEpoch) return false;
     if (err.statusCode === 401) {
       message.warning("请先登录后再同步");
     } else {
@@ -716,31 +748,40 @@ async function pushToCloud() {
     syncState.cloudStatus = "error";
     return false;
   } finally {
-    syncState.isSyncing = false;
+    if (epoch === cloudEpoch) syncState.isSyncing = false;
   }
 }
 
 /**
- * @description 从云端拉取当前用户的配置并载入本地。
+ * @description 从云端拉取当前用户的配置并与本地比较：
+ * 一致时仅更新同步状态；有差异时暂存云端配置并打开确认弹窗，由用户决定是否更新本地。
+ * 云端尚无数据时仍然自动把当前本地数据推上去。
  * @param {boolean} [silent=false] - 是否静默拉取不弹出成功提示
- * @returns {Promise<boolean>} 是否成功获取并载入
+ * @returns {Promise<boolean>} 是否成功获取云端配置（有差异时代表已打开确认弹窗）
  */
 async function pullFromCloud(silent = false) {
+  const epoch = cloudEpoch;
+  const requestId = ++pullRequestId;
   syncState.isSyncing = true;
   try {
     const res = await $fetch("/api/user/config", { method: "GET" });
+    // 登出/切换账号或已有更新的拉取请求时丢弃本次响应
+    if (epoch !== cloudEpoch || requestId !== pullRequestId) return false;
     if (res?.config) {
       const sanitized = sanitizeConfig(res.config);
-      config.sites = sanitized.sites;
-      config.spaces = sanitized.spaces;
-      config.categories = sanitized.categories;
-      config.preferences = sanitized.preferences;
-      state.view = sanitized.preferences.view;
-      state.sort = sanitized.preferences.sort;
-      persist();
+      const diff = diffConfigs(config, sanitized);
+      if (diff.hasChanges) {
+        // 不直接覆盖本地：暂存云端配置，等待用户确认
+        syncState.pendingCloud = sanitized;
+        syncState.pendingUpdatedAt = res.config.updatedAt || null;
+        syncState.updatePromptOpen = true;
+        syncState.cloudStatus = "different";
+        return true;
+      }
+      clearPendingCloudUpdate();
       syncState.lastSyncedAt = res.config.updatedAt || Date.now();
       syncState.cloudStatus = "synced";
-      if (!silent) message.success("已从云端拉取最新配置！");
+      if (!silent) message.success("云端配置与本地一致，无需更新");
       return true;
     } else {
       // 云端尚无数据，将当前本地数据自动推上去
@@ -748,13 +789,67 @@ async function pullFromCloud(silent = false) {
       return true;
     }
   } catch (err) {
+    if (epoch !== cloudEpoch || requestId !== pullRequestId) return false;
     if (err.statusCode !== 401) {
+      syncState.cloudStatus = "error";
       if (!silent) message.error("从云端拉取配置失败");
     }
     return false;
   } finally {
-    syncState.isSyncing = false;
+    if (epoch === cloudEpoch && requestId === pullRequestId) syncState.isSyncing = false;
   }
+}
+
+/**
+ * @description 用户确认后，用待更新的云端配置替换本地配置并持久化。
+ * 主题仍保留当前设备设置（state.theme），避免一台设备的深/浅色影响另一台。
+ * @returns {boolean} 是否应用成功
+ */
+function applyPendingCloud() {
+  const pending = syncState.pendingCloud;
+  if (!pending) return false;
+  config.sites = clone(pending.sites);
+  config.spaces = clone(pending.spaces);
+  config.categories = clone(pending.categories);
+  config.preferences = clone(pending.preferences);
+  state.view = pending.preferences.view;
+  state.sort = pending.preferences.sort;
+  // persist 会用当前设备的 state.theme 覆盖 preferences.theme
+  persist();
+  syncState.lastSyncedAt = syncState.pendingUpdatedAt || Date.now();
+  syncState.cloudStatus = "synced";
+  clearPendingCloudUpdate();
+  message.success("已使用云端配置更新本地");
+  return true;
+}
+
+/**
+ * @description 暂时保留本地配置，关闭确认弹窗；云端与待确认配置保持不变。
+ * @returns {void}
+ */
+function dismissCloudUpdate() {
+  syncState.updatePromptOpen = false;
+}
+
+/**
+ * @description 重新打开云端差异确认弹窗（例如用户关闭后想再次查看）。
+ * @returns {void}
+ */
+function openCloudUpdatePrompt() {
+  if (syncState.pendingCloud) syncState.updatePromptOpen = true;
+}
+
+/**
+ * @description 重置同步状态（登出时调用）：销毁待确认数据并让在途请求失效。
+ * @returns {void}
+ */
+function resetCloudSyncState() {
+  cloudEpoch += 1;
+  pullRequestId += 1;
+  syncState.isSyncing = false;
+  syncState.lastSyncedAt = null;
+  syncState.cloudStatus = "idle";
+  clearPendingCloudUpdate();
 }
 
 watch(
@@ -767,8 +862,13 @@ const store = {
   config,
   state,
   syncState,
+  cloudDiff,
   pushToCloud,
   pullFromCloud,
+  applyPendingCloud,
+  dismissCloudUpdate,
+  openCloudUpdatePrompt,
+  resetCloudSyncState,
   spaceCounts,
   categoryCounts,
   filteredSites,

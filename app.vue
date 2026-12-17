@@ -104,5 +104,7 @@ function openManage(tab) {
     />
     <SettingsDrawer v-model:open="ui.settingsOpen" />
     <ManageModal v-model:open="ui.manageOpen" :tab="ui.manageTab" />
+    <!-- 云端配置与本地不一致时弹出，由用户决定是否更新本地 -->
+    <CloudUpdateModal />
   </ConfigProvider>
 </template>

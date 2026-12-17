@@ -18,7 +18,7 @@ import { useHomeport } from "../composables/useHomeport.js";
 
 const isDev = import.meta.dev;
 const { user, loggedIn, clear, fetch: fetchSession } = useUserSession();
-const { syncState, pushToCloud, pullFromCloud } = useHomeport();
+const { syncState, pushToCloud, pullFromCloud, openCloudUpdatePrompt, resetCloudSyncState } = useHomeport();
 
 const authModalOpen = ref(false);
 const userMenuOpen = ref(false);
@@ -28,7 +28,7 @@ const devLoading = ref(false);
 onMounted(async () => {
   await fetchSession();
   if (loggedIn.value) {
-    // 登录用户静默载入云端配置
+    // 登录用户静默拉取云端配置并与本地对比；有差异会弹出确认弹窗，不会直接覆盖
     pullFromCloud(true);
   }
 
@@ -78,12 +78,23 @@ async function handleDevLogin() {
 }
 
 /**
+ * @description 先收起用户菜单再打开云端差异确认弹窗，避免弹窗被用户菜单遮住。
+ * @returns {void}
+ */
+function showCloudUpdatePrompt() {
+  userMenuOpen.value = false;
+  openCloudUpdatePrompt();
+}
+
+/**
  * @description 退出登录并重置会话
  */
 async function handleLogout() {
   try {
     await $fetch("/api/auth/logout", { method: "POST" });
     await clear();
+    // 清除待确认的云端配置并让在途请求失效，避免下一个账号看到上一个账号的数据
+    resetCloudSyncState();
     userMenuOpen.value = false;
     message.info("已退出登录，恢复本地离线模式");
   } catch (error) {
@@ -113,8 +124,8 @@ async function handleLogout() {
           class="user-avatar"
         />
         <span class="user-name">{{ user.name || user.login }}</span>
-        <Tooltip :title="syncState.isSyncing ? '正在同步...' : '云端独立空间已就绪'">
-          <span class="sync-dot" :class="{ syncing: syncState.isSyncing }"></span>
+        <Tooltip :title="syncState.isSyncing ? '正在同步...' : syncState.pendingCloud ? '云端配置与本地不同，等待你的确认' : '云端独立空间已就绪'">
+          <span class="sync-dot" :class="{ syncing: syncState.isSyncing, different: !syncState.isSyncing && !!syncState.pendingCloud }"></span>
         </Tooltip>
       </div>
     </template>
@@ -195,6 +206,7 @@ async function handleLogout() {
           <div class="sync-status-line">
             <span>云端状态</span>
             <strong v-if="syncState.isSyncing" style="color: #d97706;">同步中...</strong>
+            <strong v-else-if="syncState.pendingCloud" style="color: #d97706;">云端配置与本地不同</strong>
             <strong v-else style="color: #10b981; display: inline-flex; align-items: center; gap: 4px;">
               <Check :size="14" /> 已连接云端空间
             </strong>
@@ -205,6 +217,15 @@ async function handleLogout() {
         </div>
 
         <div class="user-panel-actions">
+          <Button
+            v-if="syncState.pendingCloud"
+            block
+            @click="showCloudUpdatePrompt"
+          >
+            <template #icon><CloudDownload :size="15" /></template>
+            查看云端配置差异
+          </Button>
+
           <Button
             type="primary"
             block
@@ -221,7 +242,7 @@ async function handleLogout() {
             @click="pullFromCloud(false)"
           >
             <template #icon><CloudDownload :size="15" /></template>
-            从云端拉取覆盖本地
+            检查云端更新
           </Button>
 
           <Button block danger type="text" @click="handleLogout">
@@ -293,6 +314,10 @@ async function handleLogout() {
 .sync-dot.syncing {
   background: #d97706;
   animation: pulse 1s infinite;
+}
+
+.sync-dot.different {
+  background: #d97706;
 }
 
 @keyframes pulse {

@@ -15,7 +15,7 @@ defineProps({
 const emit = defineEmits(["update:open"]);
 
 const { user, loggedIn } = useUserSession();
-const { config, syncState, pushToCloud, pullFromCloud, exportConfig, copyConfig, importConfig, importConfigFromText, resetToSample } = useHomeport();
+const { config, syncState, pushToCloud, pullFromCloud, openCloudUpdatePrompt, exportConfig, copyConfig, importConfig, importConfigFromText, resetToSample } = useHomeport();
 
 const importMode = ref("merge");
 const fileInput = ref(null);
@@ -88,6 +88,15 @@ function triggerLogin() {
     window.location.href = "/api/auth/github";
   }
 }
+
+/**
+ * @description 先收起设置抽屉，再打开云端差异确认弹窗，避免弹窗被抽屉遮住。
+ * @returns {void}
+ */
+function showCloudUpdatePrompt() {
+  emit("update:open", false);
+  openCloudUpdatePrompt();
+}
 </script>
 
 <template>
@@ -106,19 +115,23 @@ function triggerLogin() {
             <p v-if="loggedIn">已登录：<strong>{{ user?.name || user?.login }}</strong></p>
             <p v-else>离线模式（数据仅保存在本机）</p>
           </div>
-          <span class="config-badge" :style="{ color: loggedIn ? '#10b981' : '#94a3b8' }">
-            <Cloud :size="14" />{{ loggedIn ? '已连接' : '未登录' }}
+          <span class="config-badge" :style="{ color: loggedIn ? (syncState.pendingCloud ? '#d97706' : '#10b981') : '#94a3b8' }">
+            <Cloud :size="14" />{{ loggedIn ? (syncState.pendingCloud ? '有云端更新待确认' : '已连接') : '未登录' }}
           </span>
         </div>
         <div class="settings-actions">
           <template v-if="loggedIn">
+            <Button v-if="syncState.pendingCloud" block @click="showCloudUpdatePrompt">
+              <template #icon><CloudDownload :size="15" /></template>
+              查看云端配置差异
+            </Button>
             <Button type="primary" block :loading="syncState.isSyncing" @click="pushToCloud">
               <template #icon><CloudUpload :size="15" /></template>
               推送到专属云端空间
             </Button>
             <Button block :loading="syncState.isSyncing" @click="pullFromCloud(false)">
               <template #icon><CloudDownload :size="15" /></template>
-              从云端拉取覆盖本地
+              检查云端更新
             </Button>
           </template>
           <template v-else>
