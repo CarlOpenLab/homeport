@@ -4,17 +4,19 @@
  * 本机保存状态与设置入口。桌面端常驻，移动端以抽屉形式滑入。
  */
 import { computed } from "vue";
-import { X, LayoutGrid, Star, RotateCcw, Settings2, ChevronRight, Plus } from "lucide-vue-next";
+import { X, LayoutGrid, Star, RotateCcw, Settings2, ChevronRight, Plus, NotebookPen } from "lucide-vue-next";
 import { useHomeport } from "../composables/useHomeport.js";
+import { useDailyNotes } from "../composables/useDailyNotes.js";
 import { getSpaceIcon } from "../data/icons.js";
 
 defineProps({
   /** @type {boolean} 移动端抽屉是否展开 */
   open: { type: Boolean, default: false }
 });
-const emit = defineEmits(["close", "open-settings", "open-manage"]);
+const emit = defineEmits(["close", "open-settings", "open-notes", "open-manage"]);
 
 const { state, config, spaceCounts, categoryCounts, clearFilters } = useHomeport();
+const { todaySummary } = useDailyNotes();
 
 /**
  * 空间导航统一列表：固定的「全部 / 收藏」+ 配置中的动态空间。
@@ -130,6 +132,14 @@ function goHome() {
         <span class="status-dot" aria-hidden="true"></span>
         <span><strong>已保存在本机</strong><small>自动持久化</small></span>
       </div>
+      <button class="nav-item" type="button" @click="emit('open-notes'); emit('close')">
+        <span class="nav-item-main">
+          <NotebookPen :size="17" />
+          <span>每日便签</span>
+        </span>
+        <span v-if="todaySummary.pending > 0" class="nav-count is-accent">{{ todaySummary.pending }}</span>
+        <ChevronRight v-else :size="15" class="nav-chevron" />
+      </button>
       <button class="nav-item" type="button" @click="emit('open-settings')">
         <span class="nav-item-main">
           <Settings2 :size="17" />

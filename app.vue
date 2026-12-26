@@ -17,6 +17,7 @@ const manageParam = typeof window !== "undefined"
 const ui = reactive({
   sidebarOpen: false,
   settingsOpen: false,
+  notesOpen: false,
   siteModalOpen: false,
   editingSiteId: null,
   manageOpen: manageParam === "spaces" || manageParam === "categories",
@@ -76,17 +77,19 @@ function openManage(tab) {
         :open="ui.sidebarOpen"
         @close="ui.sidebarOpen = false"
         @open-settings="ui.settingsOpen = true"
+        @open-notes="ui.notesOpen = true"
         @open-manage="openManage"
       />
 
       <main id="main-content" class="main-area" tabindex="-1">
         <TopBar
           @open-sidebar="ui.sidebarOpen = true"
+          @open-notes="ui.notesOpen = true"
           @add-site="openSiteModal()"
         />
 
         <div class="content">
-          <PageHeading />
+          <PageHeading @open-notes="ui.notesOpen = true" />
           <FilterBar />
           <SiteGrid @edit-site="openSiteModal" />
         </div>
@@ -103,6 +106,7 @@ function openManage(tab) {
       :site-id="ui.editingSiteId"
     />
     <SettingsDrawer v-model:open="ui.settingsOpen" />
+    <DailyNotesDrawer v-model:open="ui.notesOpen" />
     <ManageModal v-model:open="ui.manageOpen" :tab="ui.manageTab" />
     <!-- 云端配置与本地不一致时弹出，由用户决定是否更新本地 -->
     <CloudUpdateModal />

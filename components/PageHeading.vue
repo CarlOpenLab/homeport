@@ -4,10 +4,23 @@
  */
 import { computed } from "vue";
 import { Button } from "antdv-next";
-import { Download, Sparkles, Star, LayoutGrid } from "lucide-vue-next";
+import { Download, Sparkles, Star, LayoutGrid, NotebookPen } from "lucide-vue-next";
 import { useHomeport } from "../composables/useHomeport.js";
+import { useDailyNotes } from "../composables/useDailyNotes.js";
+
+const emit = defineEmits(["open-notes"]);
 
 const { config, state, spaceCounts, exportConfig } = useHomeport();
+const { todaySummary } = useDailyNotes();
+
+/** 今日便签微指标文案 */
+const dailyNoteLabel = computed(() => {
+  const { total, done, pending, hasContent } = todaySummary.value;
+  if (total > 0 && pending > 0) return `今日待办 ${done}/${total}`;
+  if (total > 0 && pending === 0) return `今日待办已完成 (${total})`;
+  if (hasContent) return "今日已记便签";
+  return "今日便签";
+});
 
 /** 今日日期文案，如「9月11日 星期五」 */
 const todayLabel = computed(() =>
@@ -57,6 +70,15 @@ const activeSpaceLabel = computed(() => {
           <Star :size="13" />
           <span>{{ spaceCounts.favorites || 0 }} 个收藏</span>
         </span>
+        <button
+          type="button"
+          class="stat-pill is-interactive"
+          title="打开本地每日便签（仅保存在本机，不上云）"
+          @click="emit('open-notes')"
+        >
+          <NotebookPen :size="13" />
+          <span>{{ dailyNoteLabel }}</span>
+        </button>
       </div>
     </div>
 

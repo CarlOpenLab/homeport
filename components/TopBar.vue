@@ -5,12 +5,14 @@
  */
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import { Button, Segmented, Tooltip } from "antdv-next";
-import { PanelLeft, Search, X, Grid2x2, Rows3, Moon, Sun, Plus, ArrowUpRight, CornerDownLeft } from "lucide-vue-next";
+import { PanelLeft, Search, X, Grid2x2, Rows3, Moon, Sun, Plus, ArrowUpRight, CornerDownLeft, NotebookPen } from "lucide-vue-next";
 import { useHomeport, getDomain, matchesQuery } from "../composables/useHomeport.js";
+import { useDailyNotes } from "../composables/useDailyNotes.js";
 
-const emit = defineEmits(["open-sidebar", "add-site"]);
+const emit = defineEmits(["open-sidebar", "open-notes", "add-site"]);
 
 const { state, config, markSiteUsed } = useHomeport();
+const { todaySummary } = useDailyNotes();
 
 const searchInputRef = ref(null);
 const searchFocused = ref(false);
@@ -196,6 +198,21 @@ function onSearchBlur() {
             </Tooltip>
           </template>
         </Segmented>
+
+        <Tooltip :title="todaySummary.pending > 0 ? `每日便签（今日还有 ${todaySummary.pending} 项待办，仅本地保存）` : '每日便签（仅本地保存）'">
+          <button
+            class="icon-ghost notes-trigger"
+            type="button"
+            aria-label="打开每日便签"
+            @click="emit('open-notes')"
+          >
+            <NotebookPen :size="17" />
+            <span v-if="todaySummary.pending > 0" class="notes-badge" aria-hidden="true">
+              {{ todaySummary.pending > 99 ? "99+" : todaySummary.pending }}
+            </span>
+            <span v-else-if="todaySummary.hasAny" class="notes-dot" aria-hidden="true"></span>
+          </button>
+        </Tooltip>
 
         <Tooltip :title="state.theme === 'dark' ? '切换到浅色' : '切换到深色'">
           <button
